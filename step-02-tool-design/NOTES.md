@@ -53,6 +53,13 @@ None of these name a tool, so they test whether the model picks the right one:
 
 If a tool is never picked, add the words from these prompts to the start of its name or description. For example, if `list_notes` is ignored when the user says "what have I saved", put "list and show saved notes" at the start of its description.
 
+## Screenshots
+
+- `claude.png` and `chatgpt.png` — prompt 1: the model picks `create_note` and saves the Karachi Foods note in each client.
+- `claude-2.png` — prompt 3: `get_note` reads the note back word for word in Claude.
+- `chatgpt-2.png` — prompts 3 to 5 in ChatGPT: read back, delete, then list with no notes left.
+- `claude-3.png` — prompts 4 and 5 in Claude: `delete_note` removes the note and `list_notes` confirms none remain.
+
 ## Bad design vs good design
 
 `src/bad-tool.ts` holds a deliberately bad version of a note-writing tool for comparison only; it is not registered by the server.
@@ -70,17 +77,6 @@ The good version is called correctly more often because the model sees the name,
 ## Practice questions
 
 Practice: 1 B, 2 A, 3 C, 4 B, 5 D, 6 A, 7 C, 8 A, 9 C, 10 D
-
-1: B 
-2: A
-3: C
-4: B 
-5: D 
-6: A 
-7: C 
-8: A
-9: C
-10:D
 
 
 ## Reflection
