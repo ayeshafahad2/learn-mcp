@@ -104,8 +104,8 @@ Verified locally: the stream received `notifications/subscriptions/acknowledged`
 
 - `resources.png` — MCP Inspector Resources view: `URIs (3)`, `Templates (1)` and a `note://...` resource read showing its text/plain content.
 - `prompt.png` — MCP Inspector Prompts view: `summarize_notes` with `tag: call` and the returned user message.
-- `claude.png` — pending: Claude conversation showing the notes tools working (save/list/summary).
-- `chatgpt.png` — pending: ChatGPT conversation with the custom MCP server, or record in this file how ChatGPT shows tools, resources and prompts today.
+- `claude.png` — Claude conversation: a Karachi Foods call note (category `call`) was saved, appeared in `list_notes`, was read back with `get_note`, and was summarized by customer with follow-ups.
+- `chatgpt.png` — ChatGPT conversation with the custom MCP server: the same create → list → `get_note` → summary flow with a Karachi Foods call note. Neither client's chat UI offers the `summarize_notes` prompt or `note://` resources today, so `prompt.png` and `resources.png` from MCP Inspector are the evidence for those; the notes tools are the portable fallback in both clients.
 
 ## Practice questions
 
