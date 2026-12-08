@@ -69,7 +69,7 @@ The good version is called correctly more often because the model sees the name,
 
 ## Practice questions
 
-Practice: _fill in your ten answers here before opening the answers in README.md._
+Practice: 1 B, 2 A, 3 C, 4 B, 5 D, 6 A, 7 C, 8 A, 9 C, 10 D
 
 1: B 
 2: A
@@ -84,9 +84,6 @@ Practice: _fill in your ten answers here before opening the answers in README.md
 
 
 ## Reflection
-
-_Replace these three lines, in your own words, before you commit:_
-
 
 - What I learned: I learned how the model decides when to call a tool and chooses the right one based on its name and description, how important input schemas and guardrails are for validating arguments and preventing bad calls, and how structured outputs, annotations (`readOnlyHint`, `destructiveHint`), and Workers KV keep a stateless MCP server reliable and safe.
 
