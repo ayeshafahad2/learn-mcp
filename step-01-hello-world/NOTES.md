@@ -38,25 +38,7 @@ Test prompt for both: `Greet Ada and tell me the time in Asia/Karachi.`
 
 ## Practice questions
 
-Practice: _fill in your ten answers here before opening the answers in README.md._
-
- 1: B       
- 2: D       
- 3: A       
- 4: B       
- 5: A       
- 6:C        
- 7:B        
- 8: A       
- 9:C        
- 10:A       
-## Reflection
-
-_Replace these three lines, in your own words:_
-
-- What I learned: 
-- What was hard and how I got past it: i coulndt as for now install claude as i mentioned before i am using Data .. once i have setting then i will install chatgpt desktop . 
-- What I will learn next on my own: 
+Practice: 1 B, 2 D, 3 A, 4 B, 5 A, 6 C, 7 B, 8 A, 9 C, 10 A
 
 ## Reflection
 
