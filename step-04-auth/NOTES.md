@@ -62,9 +62,9 @@ Checked against the deployed Worker:
 
 ## Client testing
 
-Connected `https://learn-mcp-step-04.agent-run.workers.dev/mcp` in Claude and ChatGPT, signed in, and tested: create a meeting note, list notes, read a note, list company members, and summarize meeting notes. Screenshots were captured and saved as `test-1` and `test-2`: rename/copy them to `claude.png` and `chatgpt.png` in this folder before committing, cropping out anything private. ChatGPT was tried against the deployed URL (its CIMD fetch from local `wrangler dev` can hit a bot-check page).
+Connected `https://learn-mcp-step-04.agent-run.workers.dev/mcp` in Claude and ChatGPT, signed in, and tested: create a meeting note, list notes, read a note, list company members, and summarize meeting notes. Screenshots are committed in this folder as `claude.png`, `claude-2.png`, `claude-3.png`, `chatgpt.png` and `chatgpt-2.png`, with private details cropped out. ChatGPT was tried against the deployed URL (its CIMD fetch from local `wrangler dev` can hit a bot-check page).
 
-**Project defence video:** _add the link here before committing._ i will add in some time . 
+**Project defence video:** https://www.youtube.com/watch?v=nH-1Z24NDNg
 
 ## Practice questions
 
