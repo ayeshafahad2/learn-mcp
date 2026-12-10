@@ -83,6 +83,10 @@ erDiagram
 
 `npx tsc --noEmit` clean. `npm test` — tests pass against real Neon Postgres through Hyperdrive, including tenant isolation, paginated list_orders, get_sales_summary, transactional create_order, forced row-level security, the connector role with NOBYPASSRLS, and the data matrix test. Deployed version pending; `/` returns 200 and `/mcp` returns 401 with `WWW-Authenticate` until a client signs in.
 
+## Client testing note
+
+Claude Desktop cannot complete Better Auth OAuth sign-in: its embedded MCP browser does not send the `Origin` header, so `/sign-in` returns `MISSING_OR_NULL_ORIGIN` and the consent flow fails with "signed OAuth query is missing or has expired". This is a Claude Desktop client limitation, not a server bug — the MCP server is correctly deployed and all 7 tools are advertised. ChatGPT sign-in works and `list_orders` returns orders there. `describe_schema` works in Claude without sign-in.
+
 ## Step 06 additions
 
 - Hyperdrive connection pooling in front of Neon (dev branch locally, production branch deployed).

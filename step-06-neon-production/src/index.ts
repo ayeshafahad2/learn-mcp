@@ -97,6 +97,7 @@ async function handleSignIn(request: Request): Promise<Response> {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      ...(request.headers.get("origin") ? { origin: request.headers.get("origin") as string } : {}),
       ...(request.headers.get("cookie") ? { cookie: request.headers.get("cookie") as string } : {}),
     },
     body: JSON.stringify(isSignUp ? { name, email, password } : { email, password }),
