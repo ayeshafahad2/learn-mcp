@@ -1,0 +1,109 @@
+{
+  "version": "1",
+  "model": "@cf/baai/bge-m3",
+  "dimensions": 1024,
+  "questions": [
+    {
+      "id": "q-1",
+      "orgId": "org-company-a",
+      "question": "Can I give a 15% discount to a new customer?",
+      "expectedDocument": "discounts.md",
+      "expectedLine": 2,
+      "abstain": false
+    },
+    {
+      "id": "q-2",
+      "orgId": "org-company-a",
+      "question": "What is the return window for opened items?",
+      "expectedDocument": "returns.md",
+      "expectedLine": 3,
+      "abstain": false
+    },
+    {
+      "id": "q-3",
+      "orgId": "org-company-a",
+      "question": "How long do I have to pay an invoice?",
+      "expectedDocument": "credit.md",
+      "expectedLine": 1,
+      "abstain": false
+    },
+    {
+      "id": "q-4",
+      "orgId": "org-company-a",
+      "question": "Do we offer free shipping on bulk orders?",
+      "expectedDocument": "discounts.md",
+      "expectedLine": 5,
+      "abstain": false
+    },
+    {
+      "id": "q-5",
+      "orgId": "org-company-a",
+      "question": "Can a returned item be exchanged for store credit?",
+      "expectedDocument": "returns.md",
+      "expectedLine": 4,
+      "abstain": false
+    },
+    {
+      "id": "q-6",
+      "orgId": "org-company-a",
+      "question": "Can I pay with cryptocurrency?",
+      "expectedDocument": null,
+      "expectedLine": null,
+      "abstain": true
+    },
+    {
+      "id": "q-7",
+      "orgId": "org-company-b",
+      "question": "Can I give a 15% discount to a new customer?",
+      "expectedDocument": "discounts.md",
+      "expectedLine": 2,
+      "abstain": false
+    },
+    {
+      "id": "q-8",
+      "orgId": "org-company-b",
+      "question": "What is the return window for opened items?",
+      "expectedDocument": "returns.md",
+      "expectedLine": 3,
+      "abstain": false
+    },
+    {
+      "id": "q-9",
+      "orgId": "org-company-b",
+      "question": "How long do I have to pay an invoice?",
+      "expectedDocument": "credit.md",
+      "expectedLine": 1,
+      "abstain": false
+    },
+    {
+      "id": "q-10",
+      "orgId": "org-company-b",
+      "question": "Do we offer free shipping on bulk orders?",
+      "expectedDocument": "discounts.md",
+      "expectedLine": 5,
+      "abstain": false
+    },
+    {
+      "id": "q-11",
+      "orgId": "org-company-b",
+      "question": "Can a returned item be exchanged for store credit?",
+      "expectedDocument": "returns.md",
+      "expectedLine": 4,
+      "abstain": false
+    },
+    {
+      "id": "q-12",
+      "orgId": "org-company-b",
+      "question": "Can I pay with cryptocurrency?",
+      "expectedDocument": null,
+      "expectedLine": null,
+      "abstain": true
+    }
+  ],
+  "threshold": 0.3,
+  "notes": {
+    "foundInTopThree": "A question counts as found if the expected document and line appear in the top three results.",
+    "correctAbstain": "An abstain question counts as correct if the tool returns abstained: true.",
+    "threshold": "Tuned so that answerable questions are found and unanswerable questions abstain."
+  }
+}
