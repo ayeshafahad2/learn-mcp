@@ -81,6 +81,17 @@ async function authResultRedirect(response: Response, request: Request): Promise
   return html(`<h1>Sign in failed</h1><p>${escapeHtml(await response.text())}</p><p><a href="/sign-in?${escapeHtml(signedQuery(request))}">Try again</a></p>`, response.status);
 }
 
+// Some client embedded browsers (Claude Desktop) post our own forms without an
+// Origin header. Treat a missing origin as same-origin unless Fetch Metadata
+// says the request is cross-site, so Better Auth's origin check still guards
+// real cross-site posts.
+function browserOrigin(request: Request): string | undefined {
+  const origin = request.headers.get("origin");
+  if (origin) return origin;
+  if (request.headers.get("sec-fetch-site") === "cross-site") return undefined;
+  return new URL(request.url).origin;
+}
+
 async function handleSignIn(request: Request): Promise<Response> {
   if (request.method === "GET") return signInPage(signedQuery(request));
   if (request.method !== "POST") return html("Method not allowed", 405);
@@ -94,11 +105,12 @@ async function handleSignIn(request: Request): Promise<Response> {
 
   const url = new URL(`/api/auth/${isSignUp ? "sign-up" : "sign-in"}/email`, request.url);
   url.search = signedQuery(request);
+  const origin = browserOrigin(request);
   const authRequest = new Request(url, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      ...(request.headers.get("origin") ? { origin: request.headers.get("origin") as string } : {}),
+      ...(origin ? { origin } : {}),
       ...(request.headers.get("cookie") ? { cookie: request.headers.get("cookie") as string } : {}),
     },
     body: JSON.stringify(isSignUp ? { name, email, password } : { email, password }),
@@ -108,7 +120,11 @@ async function handleSignIn(request: Request): Promise<Response> {
 
 async function handleConsent(request: Request): Promise<Response> {
   const query = await validSignedQuery(request);
-  if (!query) return html("<h1>Invalid consent request</h1><p>The signed OAuth query is missing or has expired.</p>", 400);
+  if (!query)
+    return html(
+      "<h1>Sign-in link expired</h1><p>This sign-in link is missing or older than its 1-hour limit. Go back to Claude or ChatGPT, start Connect again, and finish signing in and allowing access in one go.</p>",
+      400,
+    );
   if (request.method === "GET") {
     const params = new URLSearchParams(query);
     const clientId = params.get("client_id") ?? "unknown client";
@@ -132,9 +148,12 @@ async function handleConsent(request: Request): Promise<Response> {
   const form = await request.formData();
   const accept = form.get("accept") === "true";
   const oauthQuery = String(form.get("oauth_query") ?? "") || query;
+  const consentHeaders = new Headers(request.headers);
+  const consentOrigin = browserOrigin(request);
+  if (consentOrigin) consentHeaders.set("origin", consentOrigin);
   const result = await auth.api.oauth2Consent({
     body: { accept, oauth_query: oauthQuery },
-    headers: request.headers,
+    headers: consentHeaders,
   });
   const headers = new Headers({ location: result.url });
   const setCookie = (result as unknown as { headers?: Headers }).headers?.get("set-cookie");

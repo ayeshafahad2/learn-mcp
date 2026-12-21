@@ -30,6 +30,9 @@ export const auth = betterAuth({
       loginPage: "/sign-in",
       consentPage: "/consent",
       resource: RESOURCE_URL,
+      // Give people up to an hour on the sign-in and consent pages. A signed
+      // OAuth query (and the code it leads to) otherwise expires after 10 minutes.
+      codeExpiresIn: 3600,
       scopes: [...MCP_SCOPES],
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
