@@ -226,7 +226,9 @@ export default {
     if (url.pathname === "/sign-in") return handleSignIn(request);
     if (url.pathname === "/consent") return handleConsent(request);
     if (url.pathname === "/mcp") {
-      if (request.method === "OPTIONS") return mcpHandler.fetch(request);
+      if (request.method === "OPTIONS") {
+        return mcpHandler.fetch(request).then((response) => withBrowserHeaders(response, request));
+      }
       return protectedMcp(request).then((response) => withBrowserHeaders(response, request));
     }
     return auth.handler(request);
