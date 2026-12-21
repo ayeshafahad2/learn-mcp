@@ -27,8 +27,7 @@ async function main() {
         {
           name: "react-externals",
           setup(build) {
-            build.onResolve({ filter: /^(react|react-dom)$/ }, () => ({
-              path: "react",
+            build.onResolve({ filter: /^(react|react-dom|@modelcontextprotocol\/ext-apps)$/ }, () => ({
               external: true,
             }));
           },
@@ -41,10 +40,11 @@ async function main() {
   // Inline React and ReactDOM from CDN (sandbox allows declared domains)
   const reactUrl = "https://esm.sh/react@18.3.1";
   const reactDomUrl = "https://esm.sh/react-dom/client@18.3.1";
+  const extAppsUrl = "https://esm.sh/@modelcontextprotocol/ext-apps@0.1.0";
 
   for (const widget of WIDGETS) {
     const jsCode = readFileSync(resolve(OUT, `${widget}.js`), "utf8");
-    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${widget}</title><style>body{font-family:system-ui,sans-serif;padding:16px;margin:0}#root{height:100vh}</style></head><body><div id="root"></div><script type="importmap">{ "imports": { "react": "${reactUrl}", "react-dom/client": "${reactDomUrl}" } }</script><script type="module">${jsCode}</script></body></html>`;
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${widget}</title><style>body{font-family:system-ui,sans-serif;padding:16px;margin:0}#root{height:100vh}</style></head><body><div id="root"></div><script type="importmap">{ "imports": { "react": "${reactUrl}", "react-dom/client": "${reactDomUrl}", "@modelcontextprotocol/ext-apps": "${extAppsUrl}" } }</script><script type="module">${jsCode}</script></body></html>`;
     writeFileSync(resolve(OUT, `${widget}.html`), html);
     console.log(`Built ${widget}.html`);
   }

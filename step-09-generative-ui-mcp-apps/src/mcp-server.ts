@@ -144,13 +144,13 @@ export function createServer(ctx: TenantContext): McpServer {
     {
       name: "Orders Table Widget",
       description: "Displays orders as an interactive table",
-      mimeType: "text/html",
+      mimeType: "text/html;profile=mcp-app",
     },
     async () => ({
       contents: [
         {
           uri: "ui://orders-table",
-          mimeType: "text/html",
+          mimeType: "text/html;profile=mcp-app",
           text: ordersTableWidgetHtml,
         },
       ],
@@ -163,13 +163,13 @@ export function createServer(ctx: TenantContext): McpServer {
     {
       name: "Sales Chart Widget",
       description: "Displays sales summary as a chart",
-      mimeType: "text/html",
+      mimeType: "text/html;profile=mcp-app",
     },
     async () => ({
       contents: [
         {
           uri: "ui://sales-chart",
-          mimeType: "text/html",
+          mimeType: "text/html;profile=mcp-app",
           text: salesChartWidgetHtml,
         },
       ],
@@ -182,13 +182,13 @@ export function createServer(ctx: TenantContext): McpServer {
     {
       name: "Order Form Widget",
       description: "Create a new order with product and quantity",
-      mimeType: "text/html",
+      mimeType: "text/html;profile=mcp-app",
     },
     async () => ({
       contents: [
         {
           uri: "ui://order-form",
-          mimeType: "text/html",
+          mimeType: "text/html;profile=mcp-app",
           text: orderFormWidgetHtml,
         },
       ],
@@ -300,7 +300,7 @@ export function createServer(ctx: TenantContext): McpServer {
           result.orders.length === 0
             ? "No orders matched your filters."
             : `Orders for your company (page of ${result.count}):\n${formatRows(result.orders)}\n${result.nextCursor ? `Next cursor: ${result.nextCursor}` : "No more pages."}\n${result.note}`;
-        return { content: [{ type: "text", text }], structuredContent: result };
+        return { content: [{ type: "text", text }], structuredContent: result, _meta: { ui: { resourceUri: "ui://orders-table" } } };
       } catch (error) {
         return toolError(
           `Could not list orders: ${error instanceof Error ? error.message : String(error)}.`,
@@ -324,7 +324,7 @@ export function createServer(ctx: TenantContext): McpServer {
         const result = await getSalesSummary(ctx, input);
         const text =
           `Sales summary for your company, grouped by ${input.groupBy ?? "month"} (year ${input.year ?? 2025}):\n${formatRows(result.rows)}\nTotal revenue: ${result.totalRevenue}\n${result.note}`;
-        return { content: [{ type: "text", text }], structuredContent: result };
+        return { content: [{ type: "text", text }], structuredContent: result, _meta: { ui: { resourceUri: "ui://sales-chart" } } };
       } catch (error) {
         return toolError(
           `Could not get sales summary: ${error instanceof Error ? error.message : String(error)}.`,
@@ -354,6 +354,7 @@ export function createServer(ctx: TenantContext): McpServer {
             },
           ],
           structuredContent: result,
+          _meta: { ui: { resourceUri: "ui://order-form" } },
         };
       } catch (error) {
         return toolError(

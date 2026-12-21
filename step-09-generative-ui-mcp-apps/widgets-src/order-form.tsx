@@ -1,15 +1,17 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { App, PostMessageTransport } from "@modelcontextprotocol/ext-apps";
 
 interface OrderFormProps {
-  customers: Array<{ customer_id: string; name: string }>;
-  products: Array<{ product_id: string; name: string; list_price: number }>;
+  customerId?: string;
+  productId?: string;
+  quantity?: string;
 }
 
-const OrderForm: React.FC<OrderFormProps> = ({ customers, products }) => {
-  const [customerId, setCustomerId] = useState("");
-  const [productId, setProductId] = useState("");
-  const [quantity, setQuantity] = useState("1");
+const OrderForm: React.FC<OrderFormProps> = ({ customerId, productId, quantity }) => {
+  const [custId, setCustId] = useState(customerId ?? "");
+  const [prodId, setProdId] = useState(productId ?? "");
+  const [qty, setQty] = useState(quantity ?? "1");
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
   const [result, setResult] = useState<string>("");
 
@@ -17,26 +19,25 @@ const OrderForm: React.FC<OrderFormProps> = ({ customers, products }) => {
     e.preventDefault();
     setStatus("submitting");
     try {
-      const response = await fetch("/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: crypto.randomUUID(),
-          method: "tools/call",
-          params: {
-            name: "create_order",
-            arguments: { customerId, items: [{ productId, quantity: parseInt(quantity, 10) }] },
-          },
-        }),
+      const result_ = await (appRef as App).callServerTool({
+        name: "create_order",
+        arguments: {
+          customerId: custId,
+          items: [{ productId: prodId, quantity: parseInt(qty, 10) }],
+        },
       });
-      const data = await response.json();
-      if (data.error) {
+      const structured = (result_ as unknown as {
+        structuredContent?: { orderId?: string; total?: number; note?: string };
+        isError?: boolean;
+      }).structuredContent;
+      if ((result_ as unknown as { isError?: boolean }).isError) {
         setStatus("error");
-        setResult(data.error.message);
+        setResult(structured?.note ?? "Create order failed.");
       } else {
         setStatus("success");
-        setResult(`Order created: ${data.result.structuredContent?.orderId}. Total: $${data.result.structuredContent?.total}`);
+        setResult(
+          `Order created: ${structured?.orderId}. Total: $${structured?.total?.toFixed(2) ?? "0.00"}`,
+        );
       }
     } catch (err) {
       setStatus("error");
@@ -49,41 +50,29 @@ const OrderForm: React.FC<OrderFormProps> = ({ customers, products }) => {
       <h2 style={{ fontSize: "18px", marginBottom: "16px" }}>Create New Order</h2>
       <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px", maxWidth: "400px" }}>
         <div>
-          <label style={{ display: "block", fontWeight: "500", marginBottom: "4px" }}>Customer</label>
-          <select
-            value={customerId}
-            onChange={(e) => setCustomerId(e.target.value)}
+          <label style={{ display: "block", fontWeight: "500", marginBottom: "4px" }}>Customer ID</label>
+          <input
+            value={custId}
+            onChange={(e) => setCustId(e.target.value)}
+            placeholder="e.g. lahore-textiles"
             style={{ width: "100%", padding: "8px", border: "1px solid #d1d5db", borderRadius: "4px" }}
-          >
-            <option value="">Select a customer</option>
-            {customers.map((c) => (
-              <option key={c.customer_id} value={c.customer_id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          />
         </div>
         <div>
-          <label style={{ display: "block", fontWeight: "500", marginBottom: "4px" }}>Product</label>
-          <select
-            value={productId}
-            onChange={(e) => setProductId(e.target.value)}
+          <label style={{ display: "block", fontWeight: "500", marginBottom: "4px" }}>Product ID</label>
+          <input
+            value={prodId}
+            onChange={(e) => setProdId(e.target.value)}
+            placeholder="e.g. desk-lamp"
             style={{ width: "100%", padding: "8px", border: "1px solid #d1d5db", borderRadius: "4px" }}
-          >
-            <option value="">Select a product</option>
-            {products.map((p) => (
-              <option key={p.product_id} value={p.product_id}>
-                {p.name} - ${p.list_price.toFixed(2)}
-              </option>
-            ))}
-          </select>
+          />
         </div>
         <div>
           <label style={{ display: "block", fontWeight: "500", marginBottom: "4px" }}>Quantity</label>
           <input
             type="number"
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
             min="1"
             style={{ width: "100%", padding: "8px", border: "1px solid #d1d5db", borderRadius: "4px" }}
           />
@@ -106,18 +95,47 @@ const OrderForm: React.FC<OrderFormProps> = ({ customers, products }) => {
   );
 };
 
-function init() {
-  const data = document.getElementById("widget-data")?.textContent;
-  if (!data) return;
-  const parsed = JSON.parse(data);
+let rootEl: HTMLElement | null = null;
+let renderForm: (props: OrderFormProps) => void = () => {};
+let appRef: App | null = null;
+
+function renderError(message: string) {
   const root = createRoot(document.getElementById("root")!);
-  root.render(<OrderForm customers={parsed.customers} products={parsed.products} />);
+  root.render(
+    <div style={{ fontFamily: "system-ui, sans-serif", padding: "16px", color: "#991b1b" }}>
+      <h2 style={{ fontSize: "18px", marginBottom: "12px" }}>Create New Order</h2>
+      <p>{message}</p>
+    </div>,
+  );
+}
+
+async function main() {
+  const app = new App({ name: "order-form", version: "1.0.0" }, {});
+
+  app.ontoolinput = (params) => {
+    const args = (params.arguments ?? {}) as Record<string, unknown>;
+    renderForm({
+      customerId: typeof args.customerId === "string" ? args.customerId : undefined,
+      productId: typeof args.productId === "string" ? args.productId : undefined,
+      quantity: typeof args.quantity === "string" ? args.quantity : undefined,
+    });
+  };
+
+  rootEl = document.getElementById("root")!;
+  const root = createRoot(rootEl);
+  renderForm = (props: OrderFormProps) => {
+    root.render(<OrderForm {...props} />);
+  };
+  renderForm({});
+
+  appRef = app;
+  await app.connect(new PostMessageTransport(window.parent));
 }
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("DOMContentLoaded", main);
 } else {
-  init();
+  main();
 }
 
 export default OrderForm;
