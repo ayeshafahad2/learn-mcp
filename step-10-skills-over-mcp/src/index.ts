@@ -193,21 +193,40 @@ export const mcpHandler = createMcpHandler(
     allowedOriginHostnames: ALLOWED_ORIGIN_HOSTNAMES,
   },
 );
-function withBrowserHeaders(response: Response, request: Request): Response {
-  const origin = request.headers.get("origin");
-  if (!origin) return response;
-  let allowed = false;
+function allowedOrigin(origin: string | null): string | undefined {
+  if (!origin) return undefined;
   try {
-    allowed = ALLOWED_ORIGIN_HOSTNAMES.includes(new URL(origin).host);
+    return ALLOWED_ORIGIN_HOSTNAMES.includes(new URL(origin).host) ? origin : undefined;
   } catch {
-    allowed = false;
+    return undefined;
   }
-  if (!allowed) return response;
+}
+
+function withBrowserHeaders(response: Response, request: Request): Response {
+  const origin = allowedOrigin(request.headers.get("origin"));
+  if (!origin) return response;
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("vary", "Origin");
   headers.set("access-control-expose-headers", "WWW-Authenticate, mcp-session-id");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function corsPreflight(request: Request): Response {
+  const origin = allowedOrigin(request.headers.get("origin"));
+  if (!origin) return new Response(null, { status: 204 });
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "access-control-allow-origin": origin,
+      "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+      "access-control-allow-headers":
+        request.headers.get("access-control-request-headers") ?? "content-type, authorization",
+      "access-control-allow-credentials": "true",
+      "access-control-max-age": "86400",
+      vary: "Origin, Access-Control-Request-Headers",
+    },
+  });
 }
 
 export default {
@@ -231,6 +250,7 @@ export default {
       }
       return protectedMcp(request).then((response) => withBrowserHeaders(response, request));
     }
-    return auth.handler(request);
+    if (request.method === "OPTIONS") return Promise.resolve(corsPreflight(request));
+    return auth.handler(request).then((response) => withBrowserHeaders(response, request));
   },
 } satisfies ExportedHandler<Env>;
