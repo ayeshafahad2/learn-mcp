@@ -379,7 +379,7 @@ function questionQuery(
                      round(sum(oi.unit_price * oi.quantity)::numeric, 2)::float8 as revenue
               from order_items oi
               join products p on p.org_id = oi.org_id and p.product_id = oi.product_id
-              join orders o on o.org_id = oi.org_id and o.order_id = o.order_id
+              join orders o on o.org_id = oi.org_id and o.order_id = oi.order_id
               where oi.org_id = $1 and ${scopedYear}
               group by p.name order by revenue desc, product limit $3`,
         values: [orgId, year, limit],
@@ -730,7 +730,6 @@ export async function getSalesSummary(
        from orders o
        join order_items oi on oi.org_id = o.org_id and oi.order_id = o.order_id
        ${groupBy === "month" ? "" : `join ${groupBy === "product" ? "products p" : "customers c"} on ${groupBy === "product" ? "p.org_id = oi.org_id and p.product_id = oi.product_id" : "c.org_id = o.org_id and c.customer_id = o.customer_id"}`}
-       ${groupBy === "month" ? "" : `join orders o on o.org_id = oi.org_id and o.order_id = oi.order_id`}
        where oi.org_id = $1 and extract(year from o.order_date) = $2
        ${groupSql}
        limit $3`,
