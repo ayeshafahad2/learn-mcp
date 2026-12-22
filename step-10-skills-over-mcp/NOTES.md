@@ -2,31 +2,46 @@ https://learn-mcp-step-10.agent-run.workers.dev/mcp
 
 Working preferences: I am on mobile data. Use the internet only for necessary work (deploy, database, client testing, push). Prefer local file reads and batched commands; ask before any network-heavy step.
 
-Live server: `learn-mcp-step-10` on Cloudflare Workers. Multi-tenant Neon business data with pgvector semantic search; D1 keeps auth only.
+Live server: `learn-mcp-step-10` on Cloudflare Workers. Multi-tenant Neon business data with pgvector semantic search; D1 keeps auth only. Deployed version `a32139fd-cbc3-4048-9e81-c1864b0f3f3c` (debug logging used during diagnosis removed before commit; redeploy optional since it is console.log only).
 
-## Step 08 additions
+## Step 10 additions
 
-- `db/migrations/0007_vectors.sql`: enables pgvector extension, creates `policy_documents` and `policy_passages` tables (org_id in every key, forced row-level security), adds `description` and `description_embedding` columns to `products`.
-- `src/embed.ts`: `embed()` helper calls `@cf/baai/bge-m3` via the Workers AI `AI` binding, validates every vector has 1,024 dimensions, includes deterministic test embedder for CI (no network).
-- `src/sales.ts`: three new tools — `search_sales_policy` (cite + abstain), `find_products` (meaning-based product search), `add_policy_document` (admin only, splits document into passages, embeds, stores in one transaction).
-- `src/mcp-server.ts`: registers all 10 tools (7 from step-07 + 3 new search tools).
-- `evals/retrieval.json`: 12 questions (6 per company: 5 answerable + 1 off-topic each), with expected document/line or abstain, threshold 0.3.
-- `scripts/embed.mjs`: loads policy documents for two companies, embeds passages via Workers AI API.
-- `scripts/eval-retrieval.mjs`: runs the retrieval question set, reports found-in-top-three and correct abstentions, fails if either drops.
-- `test/tenancy/tenancy.test.ts`: extended with cross-tenant search tests — company A cannot see company B's passages and vice versa.
+- `src/skills.ts`: serves skills through the MCP Skills extension (`@modelcontextprotocol/server/ext/skills`) instead of a single `skill://{name}` resource. `createSkillSource(ctx)` is built per request from the tenant context, so `skills/list`, `skills/get` and `resources/read` only ever expose that caller's skills.
+- Shared skill `monthly-sales-review` (`skill://monthly-sales-review/SKILL.md`) written inline and versioned at `src/skills/monthly-sales-review.skill.md`, with `name`/`description` frontmatter so the client can list it before loading.
+- Per-company skill `company-playbook` (`skill://company-playbook/SKILL.md`) built on every call from the signed-in company's `company_settings` row (currency, fiscal year start, sales threshold; defaults USD / month 1 / 10000). Settings are rendered as quoted JSON data under a fixed heading, never as instructions to the model.
+- `src/mcp-server.ts`: attaches a per-request `SkillsExtension` with `cacheHint: { ttlMs: 0, cacheScope: "private" }`, so per-company skill lists and contents are never cached publicly. `skillEntry` computes a sha256 digest of each `SKILL.md`, so changing playbook settings changes the digest and the client asks for approval again. Admin-only `update_company_playbook` stores the settings and clears the KV cache.
+- `src/sales.ts`: fixed `top_products` (`join orders o on o.order_id = oi.order_id`; the old `o.order_id = o.order_id` self-comparison caused a cartesian product that inflated revenue) and removed the duplicate `join orders o` in `getSalesSummary` for the product/customer groupings (which errored with `table name "o" specified more than once`). Top products now sum to the 3,892.5 year total.
+- Auth fixes so Claude connects: CORS headers and OPTIONS preflight on `/api/auth/*` and other browser-facing routes, and a dedicated `learn-mcp-step-10-auth` D1 database (own `BETTER_AUTH_SECRET`), with the existing user, account, organization and owner membership copied across.
 
 ## Verification
 
-`npx tsc --noEmit` clean. Typecheck passes with `SETTINGS_KV`, `AUTH_DB`, `HYPERDRIVE`, `AI` bindings. `npm run db:migrate` applies `0006_tenants.sql` and `0007_vectors.sql` to Neon.
+- `npx tsc --noEmit` clean.
+- `skillEntry` builds both skills with valid frontmatter, digests and URIs (`skill://monthly-sales-review/SKILL.md`, `skill://company-playbook/SKILL.md`).
+- `npm test` cannot run here because of the pre-existing vite 5.4.9 / vitest 5.1.2 package mismatch (`ERR_PACKAGE_PATH_NOT_EXPORTED: './module-runner'`), the same as step 09; not fixed in this step.
+- Deployed with `npx wrangler deploy`; the top-products and grouped-summary queries were verified through Claude/ChatGPT after the deploy.
 
-## Client testing note
+## Tenant isolation
 
-Claude Desktop cannot complete Better Auth OAuth sign-in: its embedded MCP browser does not send the `Origin` header, so `/sign-in` returns `MISSING_OR_NULL_ORIGIN`. This is a Claude Desktop client limitation, not a server bug. ChatGPT sign-in works. `describe_schema` works in Claude without sign-in.
+- The shared `monthly-sales-review` skill contains no company data and only names the company-scoped tools.
+- `company-playbook` is built from `company_settings` for the org in the verified token; the tenant comes from the token, never from tool input, and each request gets its own skill source.
+- All skill responses use `cacheScope: "private"` with `ttlMs: 0`.
+- `update_company_playbook` requires the admin role and re-checks it on every call.
 
-## Practice answers (step 08)
+## Client testing
 
-Practice: 1 A, 2 D, 3 B, 4 C, 5 B, 6 A, 7 D, 8 B, 9 C, 10 D, 11 D, 12 C, 13 C, 14 A, 15 A
+- Connected and signed in to `https://learn-mcp-step-10.agent-run.workers.dev/mcp` in Claude and ChatGPT; all 15 tools work in both (orders and sales summaries returned in each).
+- Skills over MCP support status from the [client support matrix](https://modelcontextprotocol.io/extensions/client-matrix): Claude supports the extension as a public beta (on by default for Pro, Max and Ultra plans; enabled by an admin on Team plans; Enterprise to follow). ChatGPT has partial support.
+- Skill prompts tested after the Skills extension fix (screenshots in this folder as `claude.png` and `chatgpt.png`):
+  - Claude: the `skills/list` extension was never requested by the client (verified in Worker logs: only `tools/call`, `tools/list`, `resources/list`, `server/discover`), so `monthly-sales-review` and `company-playbook` were not surfaced. Claude answered using Stockroom tools instead — December 2025 figures ($571 revenue, 4 orders) correct — which shows the server and tools work; the skill listing is gated client-side by plan/feature availability (reconnect the connector in a new chat if your plan includes the beta).
+  - ChatGPT: did not surface the MCP skills either (partial support per the matrix); tools work.
+- The earlier note that Claude Desktop could not sign in is resolved: the auth endpoints now send CORS headers and step 10 uses its own D1 database.
+
+**Project defence video:** [add your screen-recording link here]
+
+## Practice answers (step 10)
+
+Practice: 1 B, 2 C, 3 D, 4 B, 5 C, 6 A, 7 D, 8 B, 9 C, 10 A, 11 C, 12 A, 13 A, 14 D, 15 D
 
 ## Reflection
 
-What I learned: how to add semantic search to an MCP server using pgvector and Workers AI — splitting documents into passages, embedding with bge-m3 (1,024 dimensions), cosine distance search, citations with document and line numbers, and abstaining below a threshold. What was hard: ensuring every search stays inside the signed-in company under forced row-level security (the company comes from the token, never from tool input), and tuning the abstain threshold so answerable questions are found while off-topic questions abstain. How I got past it: I tested both shared and dedicated tiers, verified every cross-tenant search attempt fails, and tuned the threshold on the eval question set. What I will learn next on my own: generative UI with MCP Apps widgets, Durable Objects for per-user state, and background jobs with Queues in step 09.
+What I learned: how the MCP Skills extension lets a server publish a shared `monthly-sales-review` skill plus a per-company `company-playbook` through `skills/list`, `skills/get` and skill resource URIs, with frontmatter metadata, private caching and content digests so clients re-approve changed skills. What was hard: making Claude's connector complete sign-in and getting the skill to be discoverable at all — I traced the token endpoint error to a mismatched secret across D1 databases, added the missing CORS headers, gave step 10 its own auth D1, and replaced the hand-written resource with the real Skills extension while also fixing two inflated/rejected sales SQL joins. How I got past it: checked the Worker logs during sign-in, read the SDK's skills source, retested with targeted prompts in both clients, and kept company settings as data inside a fixed template. What I will learn next on my own: Durable Objects for per-user state in step 11.
