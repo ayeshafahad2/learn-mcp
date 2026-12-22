@@ -1,10 +1,15 @@
+---
+name: monthly-sales-review
+description: Review monthly sales performance using sales data, orders, and summaries
+---
+
 # Monthly Sales Review
 
 ## Purpose
 Review monthly sales performance for your company using Stockroom's sales data.
 
 ## Steps
-1. Call `get_sales_summary` with `groupBy: "month"` and the current year to get monthly revenue totals.
+1. Call `get_sales_summary` with `groupBy: "month"` and the year the user asks about (default 2025) to get monthly revenue totals.
 2. Call `list_orders` with optional date range filters to see recent orders.
 3. Call `get_sales_summary` with `groupBy: "product"` to see top products.
 4. Call `get_sales_summary` with `groupBy: "customer"` to see best customers.

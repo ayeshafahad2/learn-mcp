@@ -38,7 +38,8 @@ import {
   addPolicyDocumentOutputSchema,
 } from "./sales";
 import { tenantKey } from "./tenant";
-import { listSkills, getSkill } from "./skills";
+import { SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
+import { createSkillSource } from "./skills";
 
 function toolError(message: string) {
   return {
@@ -205,31 +206,14 @@ export function createServer(ctx: TenantContext): McpServer {
     }),
   );
 
-  // Register skills resource for MCP Apps Skills extension
-  ;(server.registerResource as any)(
-    "skill://{name}",
-    { uriTemplate: "skill://{name}" },
-    {
-      name: "MCP Skills",
-      description: "Skills provided by this MCP server",
-      mimeType: "text/markdown",
-    },
-    async ({ name }: { name: string }) => {
-      const skill = await getSkill(ctx, name);
-      if (!skill) {
-        return { contents: [] };
-      }
-      return {
-        contents: [
-          {
-            uri: skill.uri,
-            mimeType: skill.mimeType,
-            text: skill.text,
-          },
-        ],
-      };
-    },
-  );
+  // Serve skills through the MCP Skills extension (skills/list, skills/get, resources/read).
+  // A fresh extension per request keeps the skill list and content bound to this tenant,
+  // and every skill response carries cacheScope: "private".
+  const skills = new SkillsExtension({
+    source: createSkillSource(ctx),
+    cacheHint: { ttlMs: 0, cacheScope: "private" },
+  });
+  skills.attach(server);
 
   server.registerTool(
     "describe_schema",
