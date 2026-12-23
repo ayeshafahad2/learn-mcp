@@ -54,8 +54,12 @@ Live server: `learn-mcp-step-11` on Cloudflare Workers. Multi-tenant Neon busine
 
 ## Practice answers (step 11)
 
-Practice: <write your 15 answers here before checking the answers in README.md>
+Practice: 1 A, 2 D, 3 B, 4 C, 5 B, 6 D, 7 A, 8 B, 9 C, 10 C, 11 D, 12 B, 13 A, 14 C, 15 D
 
 ## Reflection
 
-<Write three lines in your own words: what I learned, what was hard and how I got past it, and what I will learn next on my own.>
+What I learned: Durable Objects give each user their own consistent state — a draft order and a write rate limit — right next to the MCP server, so the stateless /mcp handler stays stateless while the object holds per-user state.
+
+What was hard and how I got past it: Step 11 was difficult to cover. I got through it by wiring the UserState Durable Object, adding the draft and rate-limit tools, connecting it to Neon through Hyperdrive, and testing the draft flow and rate limit end to end in Claude and ChatGPT.
+
+What I will learn next: How to add more tools that fulfil client requirements, and how background work with Queues and Workflows fits into the MCP server.
