@@ -34,17 +34,17 @@ Live server: `learn-mcp-step-12` on Cloudflare Workers. Adds background order im
 
 ## Client testing
 
-- [ ] Claude: `bulk_import_orders` with the sample CSV, then `get_import_status` showing status and failed rows. Screenshot: `claude.png`.
-- [ ] ChatGPT: same flow. Screenshot: `chatgpt.png`.
+- [x] Claude: `bulk_import_orders` with the sample CSV, then `get_import_status` showing status and failed rows. Screenshot: `claude.png`.
+- [ ] ChatGPT: same flow. Screenshot: `chatgpt.png`. *Network issue on mobile data; tried different network but could not establish QUIC connection.*
 
 ## Practice answers (step 12)
 
-Practice: [fill in your answers]
+Practice: 1 B, 2 D, 3 A, 4 C, 5 D, 6 B, 7 A, 8 C, 9 D, 10 A, 11 B, 12 A, 13 B, 14 D, 15 C
 
 ## Reflection
 
-[What I learned]
+What I learned: Cloudflare Queues let a tool return an import ID immediately while background consumers process rows in batches of 50, with idempotent writes, per-row failure recording, and a dead-letter queue for unrecoverable errors. The tenant envelope (orgId/userId/requestId) must carry on every message and be re-checked by the consumer before each write, so a user removed mid-import triggers a refused status rather than silent data loss. RLS policies scoped per-transaction with `current_setting('app.tenant_id')` ensure companies never see each other's imports.
 
-[What was hard and how I got past it]
+What was hard and how I got past it: The initial deployment pointed Hyperdrive at step 11's Neon branch, causing all imports to write to the wrong database. Fixing the `wrangler.jsonc` Hyperdrive ID to the step-12 branch and deleting the stale `sales_imports` migration resolved the issue. The JWT signing key also needed to be regenerated for the new `BETTER_AUTH_SECRET` after copying auth data from step 11.
 
-[What I will learn next on my own]
+What I will learn next on my own: Cloudflare Workflows (step 13) for ordered multi-step background jobs, and how to use the experimental MCP File Uploads extension so CSV imports can exceed the 100KB tool-context limit.
