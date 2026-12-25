@@ -6,7 +6,7 @@ import type { TenantContext } from "../src/tenant";
 import { mcpHandler } from "../src/index";
 import { ensureAuthTables } from "./setup";
 
-const MCP_URL = "https://learn-mcp-step-12.agent-run.workers.dev/mcp";
+const MCP_URL = "https://learn-mcp-step-13.agent-run.workers.dev/mcp";
 const DEMO_ORG = "org-demo-stockroom";
 const testOrg = `org-test-${crypto.randomUUID().slice(0, 8)}`;
 const memberUserId = `member-${testOrg}`;
@@ -78,7 +78,7 @@ async function rpc(who: TenantContext, method: string, params?: unknown): Promis
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        host: "learn-mcp-step-12.agent-run.workers.dev",
+        host: "learn-mcp-step-13.agent-run.workers.dev",
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -208,7 +208,7 @@ describe("sales tools over a real Postgres database", () => {
         headers: {
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
-          host: "learn-mcp-step-12.agent-run.workers.dev",
+          host: "learn-mcp-step-13.agent-run.workers.dev",
         },
         body: JSON.stringify({ jsonrpc: "2.0", id: "1", method: "tools/list" }),
       }),

@@ -11,7 +11,7 @@ import { tenantObjectName, type TenantContext } from "../src/tenant";
 import { mcpHandler } from "../src/index";
 import { ensureAuthTables } from "./setup";
 
-const MCP_URL = "https://learn-mcp-step-12.agent-run.workers.dev/mcp";
+const MCP_URL = "https://learn-mcp-step-13.agent-run.workers.dev/mcp";
 
 type ToolResult = {
   content?: Array<{ type: string; text?: string }>;
@@ -64,7 +64,7 @@ async function callTool(who: TenantContext, name: string, args: Record<string, u
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        host: "learn-mcp-step-12.agent-run.workers.dev",
+        host: "learn-mcp-step-13.agent-run.workers.dev",
       },
       body: JSON.stringify({
         jsonrpc: "2.0",

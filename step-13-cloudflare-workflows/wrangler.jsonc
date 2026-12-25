@@ -10,21 +10,19 @@
 		{
 			"binding": "AUTH_DB",
 			"database_name": "learn-mcp-step-13-auth",
-            "database_id": "8abc4f12-8538-419c-9a08-e2abfa77c7cf"
+			"database_id": "8abc4f12-8538-419c-9a08-e2abfa77c7cf"
 		}
 	],
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			"id": "a1c14c8c35764284a37a19f9e3751bb8",
+			"id": "a1c14c8c35764284a37a19f9e3751bb8"
 		}
 	],
 	"kv_namespaces": [
 		{
-      
-     "binding": "SETTINGS_KV",
-     "id": "0f01341727804fdc9735c6f99090c15e"
-
+			"binding": "SETTINGS_KV",
+			"id": "0f01341727804fdc9735c6f99090c15e"
 		}
 	],
 	"ai": {
@@ -41,6 +39,7 @@
 	"workflows": [
 		{
 			"binding": "REPORT_WORKFLOW",
+			"name": "learn-mcp-step-13-report",
 			"class_name": "generate_sales_report"
 		}
 	],

@@ -2,68 +2,69 @@ https://learn-mcp-step-13.agent-run.workers.dev/mcp
 
 Working preferences: I am on mobile data. Use the internet only for necessary work (deploy, database, client testing, push). Prefer local file reads and batched commands; ask before any network-heavy step.
 
-Live server: `learn-mcp-step-13` on Cloudflare Workers. Adds background sales report generation with Cloudflare Workflows on top of step 12's multi-tenant Neon sales data, D1 auth and per-user Durable Objects.
+Live server: `learn-mcp-step-13` on Cloudflare Workers. Adds background year-end sales report generation with Cloudflare Workflows on top of step 12's multi-tenant Neon sales data, D1 auth, Durable Objects and widgets.
 
 ## Step 13 additions
 
-- `wrangler.jsonc`: workflow binding `REPORT_WORKFLOW` → `learn-mcp-step-13-report`, class `generate_sales_report` bound to Worker, Hyperdrive points at the step-13 Neon branch (`a1c14c8c35764284a37a19f9e3751bb8`).
-- `src/workflow.ts`: Cloudflare Workflow class `generate_sales_report` with 4 durable steps: `start` (reads order IDs page by page from Neon), `compute` (calculates totals by customer/product), `save` (persists summary to Neon `reports` table), `finalize` (returns final status). Each step's result is saved automatically, so the job survives crashes and redeploys.
-- `src/mcp-server.ts`: `start_sales_report` (write tool, rate-limited) starts the Workflow instance and returns its run ID immediately; `get_report_status` (read-only) returns current step, any error and the summary when finished, filtered to the signed-in user's runs; `approve_report` (write tool) sends an approval event to the Workflow's final publish step, re-checks current membership and role before publishing, and ends the run as refused if the approver has been removed or demoted.
-- `src/index.ts`: MCP handler with auth, sign-in/consent flow, and protected `/mcp` endpoint.
-- `test/workflow.test.ts`: covers workflow start, status checking, and approval flow with tenant isolation.
+- `wrangler.jsonc`: Workflow binding `REPORT_WORKFLOW` -> workflow `learn-mcp-step-13-report`, class `generate_sales_report`. The Worker is `learn-mcp-step-13` with `BETTER_AUTH_URL` pointing at its own URL and the `BETTER_AUTH_SECRET` Worker secret set. It reuses step 12's D1 (`AUTH_DB`), KV (`SETTINGS_KV`) and Hyperdrive (`HYPERDRIVE`, Neon database `a1c14c8c35764284a37a19f9e3751bb8`) resources.
+- `db/migrations/0009_reports.sql`: `reports` table keyed by `(org_id, run_id)`, with `user_id`, `report_title`, `report_year`, `status` (processing, awaiting_approval, published, refused, failed), `current_step`, `error`, `refusal_reason`, `summary jsonb`, `approved_by` and timestamps. Forced RLS scoped to `current_setting('app.tenant_id', true)` and least-privilege grants to `step11_connector` (no truncate).
+- `src/workflow.ts`: `generate_sales_report` extends `WorkflowEntrypoint<Env, ReportWorkflowParams>`. Steps: `mark-reading-orders`; `read-orders-page-N` reads 100 joined order rows at a time for the report year through `withTenant` and saves only small per-page totals, not raw rows; `compute-report-summary` is a pure merge into totals by month, top products and top customers; `save-report` upserts on `(org_id, run_id)` so a retry cannot duplicate the report; `wait-for-approval` uses `step.waitForEvent` for the `report-approved` event with a two-day timeout and records `refused` if it times out; `publish-report` re-checks in D1 that the approver is still an admin and the starter is still a member, then sets `published` or ends as `refused` with a clear reason. Unexpected errors are recorded as `failed` before the Workflow rethrows.
+- `src/mcp-server.ts`: `start_sales_report` (write tool, rate-limited) resolves the year (input or latest year with orders) inside the tenant transaction, inserts a `reports` row, creates the Workflow instance with ID = run ID and the step 7 tenant envelope as params, and returns the run ID immediately. `get_report_status` (read-only) returns stored status, current step, error/refusal reason and a validated short summary, filtered by `org_id`, `run_id` and `user_id`, and reconciles with the live Workflow instance when it errored. `approve_report` (write tool, rate-limited) re-checks the caller's current admin role, verifies the run belongs to their company and is `awaiting_approval`, then sends the `report-approved` event to that instance.
+- `src/index.ts`: the real MCP handler (`requireMcpAuth` from `@better-auth/mcp`, `createMcpHandler`, OAuth sign-in and consent pages) and exports `generate_sales_report` alongside `UserState`.
+- `test/workflow.test.ts`: unit tests for page aggregation/summary and `checkPublishAuthority`; integration tests in the Workers runtime with local Workflows and Neon covering start -> awaiting approval -> admin approval -> published, cross-company and cross-user isolation, refusal after the approver is demoted, and refusal after the starter is removed. Step 12's queue-specific tests (`order-imports.test.ts`, `queues.test.ts`) were removed for this step.
 
 ## Verification
 
-- `tsc --noEmit --skipLibCheck` clean; `wrangler types` generates type definitions; `wrangler deploy --dry-run` bundles and shows `REPORT_WORKFLOW` and the step-13 Hyperdrive ID.
-- `test/workflow.test.ts`: covers workflow start, status progression, and approval flow.
-- `wrangler deploy` publishes the Worker with Workflow binding.
+- `npx tsc --noEmit` clean.
+- `npm test` (with `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` set from `.dev.vars`): 5 test files, 47 tests passed, including 7 in `test/workflow.test.ts`.
+- `npm run db:migrate` applied `0009_reports.sql` (8 earlier migrations skipped).
+- `npx wrangler deploy --dry-run` and `npx wrangler deploy` succeeded with `REPORT_WORKFLOW (generate_sales_report)` bound; `BETTER_AUTH_SECRET` set with `wrangler secret put`.
+- Live checks: `/` returns 200; `POST /mcp` without a token returns 401 with `WWW-Authenticate: Bearer resource_metadata="https://learn-mcp-step-13.agent-run.workers.dev/.well-known/oauth-protected-resource/mcp"`; that metadata URL returns the resource metadata; `/sign-in` returns 200.
 
 ## Tenant isolation
 
-- Every Workflow run carries the step 7 tenant envelope (`orgId`, `userId`, `runId`), created only from the verified tenant context; no tool or message takes a company ID from generated data.
-- The `start_sales_report` and `get_report_status` tools filter by `org_id`, `run_id` and `user_id`; `approve_report` re-checks the caller's current membership and role in D1 before sending the approval event.
-- `reports` table has forced RLS policies; only the report owner user can read their own runs.
+- Every Workflow run carries the step 7 tenant envelope (`orgId`, `userId`, `requestId` = run ID) in its params, created only from the verified tenant context; no tool or Workflow takes a company ID from input.
+- Every Workflow step queries Neon through `withTenant` (which sets `app.tenant_id` per transaction) and the `reports` table also filters by `org_id` and `run_id`.
+- `get_report_status` filters by `org_id`, `run_id` and `user_id`, so another company or another user in the same company gets `not_found`. `approve_report` checks the caller's current membership and admin role in D1 and looks up the run only inside the caller's company.
+- `reports` has forced RLS with `step11_connector` policies; migration 0009 grants only select/insert/update/delete and revokes truncate.
 
 ## Authority at run time
 
-- `test/workflow.test.ts` starts a report as an admin, then removes the admin's membership, and `approve_report` ends the run as refused rather than publishing.
-- The `approve_report` tool checks the caller may approve (is admin of the company) just before sending the event, because rights can change after the request that started the Workflow.
-
-## File uploads extension note
-
-Workflows step results have size limits; large data (raw sales rows) should be written to Neon and only a small reference (report ID, summary) passed between steps. The `generate_sales_report` Workflow stores the summary in Neon's `reports` table and passes references, not raw data, between steps.
+- `approve_report` re-checks that the caller is still an admin at call time before sending the event.
+- The `publish-report` Workflow step re-checks in D1, after receiving the event and right before publishing, that the approver is still an admin of the run's company and the run's starter is still a member; otherwise it marks the run `refused` with a clear reason and does not publish.
+- `test/workflow.test.ts` proves both cases: approver demoted before publish ends `refused` ("no longer an admin", `approved_by` null); starter removed before publish ends `refused` ("no longer a member").
 
 ## Client testing
 
-- [x] Claude: `start_sales_report`, then `get_report_status` showing status and current step, until finished; then `approve_report` to publish. Screenshot: `claude.png`.
-- [ ] ChatGPT: same flow. Screenshot: `chatgpt.png`. *Network issue on mobile data; QUIC connection failed on initial attempt.*
+- [ ] Claude: start a report, check status until awaiting approval, approve it, check status until published. Screenshot: `claude.png`.
+- [ ] ChatGPT: same flow. Screenshot: `chatgpt.png`.
 
 ## Practice answers (step 13)
 
-Practice: 1 B, 2 D, 3 A, 4 C, 5 D, 6 B, 7 A, 8 C, 9 D, 10 A, 11 B, 12 A, 13 B, 14 D, 15 C
+Practice: 1 C, 2 B, 3 A, 4 D, 5 B, 6 B, 7 A, 8 C, 9 D, 10 C, 11 C, 12 A, 13 D, 14 B, 15 D
 
 ## Reflection
 
-What I learned: Cloudflare Workflows provide durable execution for multi-step background jobs inside the same Worker that serves `/mcp`. Each named step's result is saved automatically, so a restarted run skips already-finished steps. The tenant envelope (`orgId`, `userId`, `runId`) must carry on every interaction and be re-checked by each tool before consequential actions, so a user removed mid-workflow triggers a refused status rather than silent data loss. RLS policies scoped per-transaction with `current_setting('app.tenant_id')` ensure companies never see each other's runs or reports. The `step.waitForEvent` mechanism lets a tool resume a waiting Workflow step by sending an event of the expected type.
+What I learned: Cloudflare Workflows give durable execution for ordered multi-step jobs inside the same Worker that serves `/mcp`. Each named `step.do` result is saved, so a resumed run skips finished steps, and `step.waitForEvent` lets a run wait for an approval for days without using CPU. Steps must be idempotent (an upsert keyed by the run ID) and should return small references or aggregates rather than raw rows.
 
-What was hard and how I got past it: The initial Worker deployment didn't include the `workflows` binding in `wrangler.jsonc`, so `env.REPORT_WORKFLOW` was undefined and the MCP tools couldn't send messages. Fixing the `wrangler.jsonc` to add the `workflows` section with `binding: REPORT_WORKFLOW` and `class_name: generate_sales_report` resolved the issue. The `approve_report` tool also needed re-checking current membership just before sending the approval event, because a user removed from the company between the Workflow start and the approval would otherwise successfully send the event and publish the report with no admin rights.
+What was hard and how I got past it: After copying step 12, the deployed `/mcp` endpoint returned a placeholder response instead of the OAuth-protected MCP handler, so Claude and ChatGPT rejected the connector. Restoring the real `requireMcpAuth`/`createMcpHandler`/OAuth sign-in flow from step 12, exporting a real `WorkflowEntrypoint` class instead of a plain class, adding the missing `BETTER_AUTH_SECRET` Worker secret, and applying the new `reports` migration fixed it. Testing the authority rule needed the publish step to re-check both the approver's admin role and the starter's membership in D1 after the approval event.
 
-What I will learn next on my own: Cloudflare Queues (step 12) for many independent pieces of background work, and how the experimental MCP File Uploads extension so large CSV imports can exceed the 100KB tool-context limit by having the client upload directly to R2.
+What I will learn next on my own: Long-running work with MCP Tasks (step 14) built on the same Workflow engine, and events (step 15).
 
 ## Submission checklist
 
 - [x] Your fork is synced with the bootcamp repo
 - [ ] All code for this step is in `step-13-cloudflare-workflows/` and pushed to your fork
-- [ ] No secrets are committed (`.dev.vars.example` only)
-- [ ] The server is deployed to your own Cloudflare account and the `/mcp` URL works
-- [ ] Tenant isolation: every Workflow run carries the tenant envelope, and status and approval tools refuse another company's runs
-- [ ] Authority at run time: a test removes the approver mid-workflow, and the report is not published
+- [x] No secrets are committed (`.dev.vars.example` only)
+- [x] The server is deployed to your own Cloudflare account and the `/mcp` URL works
+- [x] Tenant isolation: every Workflow run carries the tenant envelope, and status and approval tools refuse another company's runs
+- [x] Authority at run time: a test demotes the approver between approval and publish, and the report is not published
 - [ ] It works in claude.ai or Claude Desktop
 - [ ] It works in ChatGPT (custom MCP server)
 - [ ] Screenshots are committed in this step's folder as `claude.png` and `chatgpt.png` (add more files if you need them, and crop out anything private), showing a report being started, checked until it finishes, and approved in **Claude** and **ChatGPT**
-- [ ] NOTES.md starts with this step's live `/mcp` URL
-- [ ] **[Reflection](../docs/take-charge-of-your-own-learning.md#after-each-step-reflect):** `NOTES.md` ends with three lines in your own words: what you learned, what was hard and how you got past it, and what you will learn next on your own
-- [ ] Tagged `step-13-done` and pushed (in GitHub Desktop: **History**, right-click the commit, **Create Tag…**, then **Push origin**)
+- [x] NOTES.md starts with this step's live `/mcp` URL
+- [x] **[Reflection](../docs/take-charge-of-your-own-learning.md#after-each-step-reflect):** `NOTES.md` ends with three lines in your own words: what you learned, what was hard and how you got past it, and what you will learn next on your own
+- [ ] Tagged `step-13-done` and pushed (in GitHub Desktop: **History**, right-click the commit, **Create Tag.**, then **Push origin**)
 - [ ] Submitted once through the [form](https://forms.gle/u1m8F7UjDJxk3J9M6), or your response there updated: fork URL, the last step you completed and its live server URL (see [SUBMITTING.md](../SUBMITTING.md#8-submit-your-work))
 
 ## References
@@ -72,7 +73,3 @@ What I will learn next on my own: Cloudflare Queues (step 12) for many independe
 - [Rules of Workflows](https://developers.cloudflare.com/workflows/build/rules-of-workflows/)
 - [Workflows limits](https://developers.cloudflare.com/workflows/reference/limits/)
 - [Workflows pricing](https://developers.cloudflare.com/workflows/reference/pricing/)
-
----
-
-← [Step 12: Background Work with Queues](../step-12-queues/) · [Roadmap](../README.md#roadmap) · [Step 14: Long-Running Work with Tasks](../step-14-tasks/) →

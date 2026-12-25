@@ -1,4 +1,4 @@
-import { requireMcpAuth } from "@modelcontextprotocol/server";
+import { requireMcpAuth } from "@better-auth/mcp";
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import { createMcpHandler } from "agents/mcp/server";
 import type { Identity } from "./identity";
@@ -7,11 +7,11 @@ import { resolveTenant, type TenantContext } from "./tenant";
 import { auth, MCP_SCOPES, RESOURCE_URL } from "./auth";
 import { createServer } from "./mcp-server";
 import { UserState } from "./durable-objects";
-import { generate_sales_report, type ReportStep } from "./workflow";
-import { query, withTenant } from "./db";
 
-// Durable Object classes must be exported from the Worker's entry module.
+// Durable Object classes and Workflow entrypoints must be exported from the
+// Worker's entry module.
 export { UserState };
+export { generate_sales_report } from "./workflow";
 
 const ALLOWED_ORIGIN_HOSTNAMES = [
   "localhost",
@@ -87,6 +87,10 @@ async function authResultRedirect(response: Response, request: Request): Promise
   return html(`<h1>Sign in failed</h1><p>${escapeHtml(await response.text())}</p><p><a href="/sign-in?${escapeHtml(signedQuery(request))}">Try again</a></p>`, response.status);
 }
 
+// Some client embedded browsers (Claude Desktop) post our own forms without an
+// Origin header. Treat a missing origin as same-origin unless Fetch Metadata
+// says the request is cross-site, so Better Auth's origin check still guards
+// real cross-site posts.
 function browserOrigin(request: Request): string | undefined {
   const origin = request.headers.get("origin");
   if (origin) return origin;
@@ -195,7 +199,6 @@ export const mcpHandler = createMcpHandler(
     allowedOriginHostnames: ALLOWED_ORIGIN_HOSTNAMES,
   },
 );
-
 function allowedOrigin(origin: string | null): string | undefined {
   if (!origin) return undefined;
   try {
@@ -254,6 +257,6 @@ export default {
       return protectedMcp(request).then((response) => withBrowserHeaders(response, request));
     }
     if (request.method === "OPTIONS") return Promise.resolve(corsPreflight(request));
-    return new Response("Not found", { status: 404 });
+    return auth.handler(request).then((response) => withBrowserHeaders(response, request));
   },
-};
+} satisfies ExportedHandler<Env>;

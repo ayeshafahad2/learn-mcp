@@ -1,141 +1,466 @@
-import { env } from "cloudflare:workers";
+import {
+  WorkflowEntrypoint,
+  env,
+  type WorkflowEvent,
+  type WorkflowStep,
+} from "cloudflare:workers";
+import type { Client } from "pg";
 import { query, withTenant } from "./db";
 import type { TenantContext } from "./tenant";
 
-/**
- * ReportStep represents one step of the sales report Workflow.
- * Each step's result is saved automatically by the platform,
- * so the job survives crashes and redeploys.
- */
-export type ReportStep =
-  | { kind: "read"; year: number; orderIds: string[] }
-  | { kind: "compute"; totalOrders: number; totalRevenue: number; customerRevenue: Map<string, number>; productRevenue: Map<string, number> }
-  | { kind: "save"; reportId: string; summary: string; finished: boolean }
-  | { kind: "finalize"; reportId: string; status: string };
+// Event type the approve_report tool sends to wake the waiting run.
+export const REPORT_APPROVAL_EVENT = "report-approved";
+// A run waits at most two days for a manager's approval, using no CPU while paused.
+export const REPORT_APPROVAL_TIMEOUT = "2 days";
+// Small pages keep each saved step result well under the Workflows size limit.
+export const REPORT_PAGE_SIZE = 100;
 
-/**
- * generate_sales_report is the Cloudflare Workflow class
- * that processes sales report generation in named, durable steps.
- * The platform saves each step's result, so a restarted run
- * skips already-finished steps.
- */
-export class generate_sales_report {
-  /** Step 1: Read order IDs from the past year. */
-  static async start(params: { orgId: string; userId: string; reportTitle: string }): Promise<ReportStep> {
-    const { orgId, userId, reportTitle } = params;
-    const year = new Date().getFullYear();
-    const orderIds: string[] = [];
+// The step 7 tenant envelope is carried in the Workflow's params. requestId is
+// the run ID created by start_sales_report and also the Workflow instance ID.
+export type ReportWorkflowParams = {
+  orgId: string;
+  userId: string;
+  requestId: string;
+  reportTitle: string;
+  year: number;
+};
 
-    const rows = await withTenant(
-      { orgId, userId, role: "member", tier: "shared" } as TenantContext,
-      env.HYPERDRIVE?.connectionString ?? "",
-      async (client) => {
-        return query(client, `
-          select o.order_id
-          from orders o
-          where o.org_id = $1 and o.order_date >= make_date($2, 1, 1) and o.order_date < make_date($2 + 1, 1, 1)
-          order by o.order_id
-        `, [orgId, year]);
-      },
-    );
+export type ReportApprovalPayload = {
+  orgId: string;
+  approvedBy: string;
+};
 
-    for (const row of rows) {
-      orderIds.push(row.order_id);
-    }
+export type ReportSummary = {
+  year: number;
+  totalOrders: number;
+  totalRevenue: number;
+  byMonth: Array<{ month: string; orders: number; revenue: number }>;
+  byProduct: Array<{ productId: string; name: string; units: number; revenue: number }>;
+  byCustomer: Array<{ customerId: string; name: string; orders: number; revenue: number }>;
+  generatedAt: string;
+};
 
-    return { kind: "read", year, orderIds };
+export type ReportPageRow = {
+  order_id: string;
+  month: string;
+  customer_id: string;
+  customer_name: string | null;
+  product_id: string;
+  product_name: string | null;
+  quantity: number;
+  unit_price: string;
+};
+
+// Only these small aggregates leave a read step, never the raw rows.
+export type ReportPageResult = {
+  rowsRead: number;
+  revenue: number;
+  byMonth: Record<string, number>;
+  byProduct: Record<string, { name: string; units: number; revenue: number }>;
+  byCustomer: Record<string, { name: string; revenue: number }>;
+  orderInfo: Record<string, { month: string; customerId: string; customerName: string }>;
+};
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+// Pure function: aggregate one page of joined order rows into small totals.
+// Keeping the arithmetic pure and deterministic makes a retried read step safe.
+export function aggregatePageRows(rows: ReportPageRow[]): ReportPageResult {
+  const result: ReportPageResult = {
+    rowsRead: rows.length,
+    revenue: 0,
+    byMonth: {},
+    byProduct: {},
+    byCustomer: {},
+    orderInfo: {},
+  };
+
+  for (const row of rows) {
+    const quantity = Number(row.quantity) || 0;
+    const unitPrice = Number(row.unit_price) || 0;
+    const revenue = quantity * unitPrice;
+    result.revenue += revenue;
+    result.byMonth[row.month] = (result.byMonth[row.month] ?? 0) + revenue;
+
+    const product = result.byProduct[row.product_id] ?? {
+      name: row.product_name ?? row.product_id,
+      units: 0,
+      revenue: 0,
+    };
+    product.units += quantity;
+    product.revenue += revenue;
+    result.byProduct[row.product_id] = product;
+
+    const customer = result.byCustomer[row.customer_id] ?? {
+      name: row.customer_name ?? row.customer_id,
+      revenue: 0,
+    };
+    customer.revenue += revenue;
+    result.byCustomer[row.customer_id] = customer;
+
+    result.orderInfo[row.order_id] = {
+      month: row.month,
+      customerId: row.customer_id,
+      customerName: row.customer_name ?? row.customer_id,
+    };
   }
 
-  /** Step 2: Compute summaries from the order IDs. */
-  static async compute(params: { orgId: string; userId: string; orderIds: string[] }): Promise<ReportStep> {
-    const { orgId, userId, orderIds } = params;
-    const customerRevenue = new Map<string, number>();
-    const productRevenue = new Map<string, number>();
-    let totalRevenue = 0;
-    let totalOrders = 0;
+  return result;
+}
 
-    for (const orderId of orderIds) {
-      const rows = await withTenant(
-        { orgId, userId, role: "member", tier: "shared" } as TenantContext,
-        env.HYPERDRIVE?.connectionString ?? "",
-        async (client) => {
-          return query(client, `
-            select oi.product_id, oi.quantity, oi.unit_price, o.customer_id
-            from order_items oi
-            join orders o on o.org_id = oi.org_id and o.order_id = oi.order_id
-            where oi.org_id = $1 and o.order_id = $2
-          `, [orgId, orderId]);
+// Pure function: merge every saved page result into the final report summary.
+export function buildReportSummary(year: number, pages: ReportPageResult[]): ReportSummary {
+  let totalRevenue = 0;
+  const monthRevenue: Record<string, number> = {};
+  const productTotals = new Map<string, { name: string; units: number; revenue: number }>();
+  const customerTotals = new Map<string, { name: string; revenue: number }>();
+  const orders = new Map<string, { month: string; customerId: string; customerName: string }>();
+
+  for (const page of pages) {
+    totalRevenue += page.revenue;
+    for (const [month, revenue] of Object.entries(page.byMonth)) {
+      monthRevenue[month] = (monthRevenue[month] ?? 0) + revenue;
+    }
+    for (const [productId, product] of Object.entries(page.byProduct)) {
+      const current = productTotals.get(productId) ?? { name: product.name, units: 0, revenue: 0 };
+      current.units += product.units;
+      current.revenue += product.revenue;
+      productTotals.set(productId, current);
+    }
+    for (const [customerId, customer] of Object.entries(page.byCustomer)) {
+      const current = customerTotals.get(customerId) ?? { name: customer.name, revenue: 0 };
+      current.revenue += customer.revenue;
+      customerTotals.set(customerId, current);
+    }
+    for (const [orderId, info] of Object.entries(page.orderInfo)) {
+      orders.set(orderId, info);
+    }
+  }
+
+  const monthOrders: Record<string, number> = {};
+  const customerOrders = new Map<string, number>();
+  for (const info of orders.values()) {
+    monthOrders[info.month] = (monthOrders[info.month] ?? 0) + 1;
+    customerOrders.set(info.customerId, (customerOrders.get(info.customerId) ?? 0) + 1);
+  }
+
+  const byMonth = Object.keys(monthRevenue)
+    .sort()
+    .map((month) => ({
+      month,
+      orders: monthOrders[month] ?? 0,
+      revenue: roundMoney(monthRevenue[month]),
+    }));
+
+  const byProduct = [...productTotals.entries()]
+    .map(([productId, product]) => ({
+      productId,
+      name: product.name,
+      units: product.units,
+      revenue: roundMoney(product.revenue),
+    }))
+    .sort((a, b) => b.revenue - a.revenue || a.productId.localeCompare(b.productId))
+    .slice(0, 20);
+
+  const byCustomer = [...customerTotals.entries()]
+    .map(([customerId, customer]) => ({
+      customerId,
+      name: customer.name,
+      orders: customerOrders.get(customerId) ?? 0,
+      revenue: roundMoney(customer.revenue),
+    }))
+    .sort((a, b) => b.revenue - a.revenue || a.customerId.localeCompare(b.customerId))
+    .slice(0, 20);
+
+  return {
+    year,
+    totalOrders: orders.size,
+    totalRevenue: roundMoney(totalRevenue),
+    byMonth,
+    byProduct,
+    byCustomer,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+// Authority at run time: right before publishing, re-check in the database
+// that the approver is still an admin of this company and the run's starter is
+// still a member. Rights can change during the days a run waits.
+export async function checkPublishAuthority(
+  db: D1Database,
+  orgId: string,
+  starterId: string,
+  approverId: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!approverId) {
+    return { ok: false, reason: "Report refused: the approval event has no approver." };
+  }
+
+  const approver = await db
+    .prepare("SELECT role FROM member WHERE userId = ? AND organizationId = ?")
+    .bind(approverId, orgId)
+    .first<{ role: string }>();
+  if (!approver || (approver.role !== "admin" && approver.role !== "owner")) {
+    return {
+      ok: false,
+      reason: "Report refused: the approver is no longer an admin of this company.",
+    };
+  }
+
+  const starter = await db
+    .prepare("SELECT role FROM member WHERE userId = ? AND organizationId = ?")
+    .bind(starterId, orgId)
+    .first<{ role: string }>();
+  if (!starter) {
+    return {
+      ok: false,
+      reason: "Report refused: the user who started it is no longer a member of this company.",
+    };
+  }
+
+  return { ok: true };
+}
+
+function databaseConnectionString(): string {
+  const connectionString = env.HYPERDRIVE?.connectionString;
+  if (!connectionString) {
+    throw new Error("HYPERDRIVE is not configured for this Worker.");
+  }
+  return connectionString;
+}
+
+// A tenant context for this run's own scoped bookkeeping. RLS still limits
+// every statement to orgId, and the statements also filter by run_id.
+function scopedContext(orgId: string, userId: string): TenantContext {
+  return { orgId, userId, role: "member", tier: "shared" };
+}
+
+type ReportUpdate = {
+  status: "processing" | "awaiting_approval" | "published" | "refused" | "failed";
+  currentStep: string;
+  summary?: ReportSummary | null;
+  error?: string | null;
+  refusalReason?: string | null;
+  approvedBy?: string | null;
+  published?: boolean;
+};
+
+async function updateReport(client: Client, runId: string, orgId: string, update: ReportUpdate): Promise<void> {
+  const sets: string[] = ["status = $3", "current_step = $4", "updated_at = now()"];
+  const values: unknown[] = [orgId, runId, update.status, update.currentStep];
+
+  if (update.summary !== undefined) {
+    values.push(update.summary === null ? null : JSON.stringify(update.summary));
+    sets.push(`summary = $${values.length}::jsonb`);
+  }
+  if (update.error !== undefined) {
+    values.push(update.error);
+    sets.push(`error = $${values.length}`);
+  }
+  if (update.refusalReason !== undefined) {
+    values.push(update.refusalReason);
+    sets.push(`refusal_reason = $${values.length}`);
+  }
+  if (update.approvedBy !== undefined) {
+    values.push(update.approvedBy);
+    sets.push(`approved_by = $${values.length}`);
+  }
+  if (update.published) sets.push("published_at = now()");
+
+  await query(
+    client,
+    `update reports set ${sets.join(", ")} where org_id = $1 and run_id = $2`,
+    values,
+  );
+}
+
+// One Workflow instance per report run. Each step's result is saved by the
+// platform, so a crash or redeploy resumes at the next unfinished step.
+export class generate_sales_report extends WorkflowEntrypoint<Env, ReportWorkflowParams> {
+  async run(
+    event: Readonly<WorkflowEvent<ReportWorkflowParams>>,
+    step: WorkflowStep,
+  ): Promise<unknown> {
+    const params = event.payload;
+    const { orgId, userId, requestId: runId, reportTitle, year } = params;
+    const connectionString = databaseConnectionString();
+
+    try {
+      // Step 1: read a year of orders from Neon a page at a time. Each page
+      // step returns only small totals, so no step result carries raw rows.
+      const pages: ReportPageResult[] = [];
+      let pageNumber = 0;
+      let rowsRead = 0;
+
+      await step.do(
+        "mark-reading-orders",
+        { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+        async () => {
+          await withTenant(scopedContext(orgId, userId), connectionString, (client) =>
+            updateReport(client, runId, orgId, { status: "processing", currentStep: "reading_orders" }),
+          );
+          return { ok: true };
         },
       );
 
-      for (const row of rows) {
-        totalOrders++;
-        const quantity = row.quantity || 1;
-        const unitPrice = Number(row.unit_price) || 0;
-        const revenue = quantity * unitPrice;
-        totalRevenue += revenue;
+      do {
+        pageNumber += 1;
+        const page = await step.do(
+          `read-orders-page-${pageNumber}`,
+          { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+          async (): Promise<ReportPageResult> => {
+            return withTenant(scopedContext(orgId, userId), connectionString, async (client) => {
+              const rows = await query<ReportPageRow>(
+                client,
+                `select
+                   o.order_id,
+                   to_char(o.order_date, 'YYYY-MM') as month,
+                   o.customer_id,
+                   c.name as customer_name,
+                   oi.product_id,
+                   p.name as product_name,
+                   oi.quantity,
+                   oi.unit_price::text as unit_price
+                 from orders o
+                 join order_items oi on oi.org_id = o.org_id and oi.order_id = o.order_id
+                 left join customers c on c.org_id = o.org_id and c.customer_id = o.customer_id
+                 left join products p on p.org_id = oi.org_id and p.product_id = oi.product_id
+                 where o.org_id = $1
+                   and o.order_date >= make_date($2, 1, 1)
+                   and o.order_date < make_date($2 + 1, 1, 1)
+                 order by o.order_date, o.order_id, oi.product_id
+                 limit $3 offset $4`,
+                [orgId, year, REPORT_PAGE_SIZE, (pageNumber - 1) * REPORT_PAGE_SIZE],
+              );
+              return aggregatePageRows(rows);
+            });
+          },
+        );
 
-        const customerId = row.customer_id;
-        const productId = row.product_id;
+        pages.push(page);
+        rowsRead += page.rowsRead;
+      } while (rowsRead > 0 && pages[pages.length - 1]!.rowsRead === REPORT_PAGE_SIZE);
 
-        customerRevenue.set(customerId, (customerRevenue.get(customerId) || 0) + revenue);
-        productRevenue.set(productId, (productRevenue.get(productId) || 0) + revenue);
+      // Step 2: merge the saved page totals into the report summary, by month,
+      // product and customer. This step is pure and safe to retry.
+      const summary = await step.do(
+        "compute-report-summary",
+        { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+        async (): Promise<ReportSummary> => buildReportSummary(year, pages),
+      );
+
+      // Step 3: save the human-readable summary to the reports table. Upserting
+      // on (org_id, run_id) makes a retry idempotent: one report per run.
+      await step.do(
+        "save-report",
+        { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+        async () => {
+          await withTenant(scopedContext(orgId, userId), connectionString, (client) =>
+            query(
+              client,
+              `insert into reports (org_id, run_id, user_id, report_title, report_year, status, current_step, summary)
+               values ($1, $2, $3, $4, $5, 'awaiting_approval', 'awaiting_approval', $6::jsonb)
+               on conflict (org_id, run_id) do update set
+                 report_title = excluded.report_title,
+                 report_year = excluded.report_year,
+                 status = 'awaiting_approval',
+                 current_step = 'awaiting_approval',
+                 summary = excluded.summary,
+                 error = null,
+                 updated_at = now()`,
+              [orgId, runId, userId, reportTitle, year, JSON.stringify(summary)],
+            ),
+          );
+          return { saved: true };
+        },
+      );
+
+      // Step 4: wait for a manager's approval event. The run hibernates here
+      // and costs nothing while it waits, up to the timeout.
+      let approvalEvent: { payload: ReportApprovalPayload } | null = null;
+      try {
+        approvalEvent = await step.waitForEvent<ReportApprovalPayload>("wait-for-approval", {
+          type: REPORT_APPROVAL_EVENT,
+          timeout: REPORT_APPROVAL_TIMEOUT,
+        });
+      } catch {
+        // The timeout fired before any admin approved.
+        approvalEvent = null;
       }
+
+      if (!approvalEvent) {
+        const reason = `Approval timed out after ${REPORT_APPROVAL_TIMEOUT}. Start a new report and approve it sooner.`;
+        await step.do(
+          "record-approval-timeout",
+          { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+          async () => {
+            await withTenant(scopedContext(orgId, userId), connectionString, (client) =>
+              updateReport(client, runId, orgId, {
+                status: "refused",
+                currentStep: "refused",
+                refusalReason: reason,
+              }),
+            );
+            return { status: "refused" };
+          },
+        );
+        return { runId, status: "refused", reason };
+      }
+
+      // Step 5: publish. Right before publishing, re-check authority in D1:
+      // the approver must still be an admin and the starter still a member.
+      return await step.do(
+        "publish-report",
+        { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+        async () => {
+          const payload = approvalEvent.payload;
+          let refusal: string | null = null;
+
+          if (!payload || payload.orgId !== orgId) {
+            refusal = "Report refused: the approval came from a different company.";
+          } else {
+            const authority = await checkPublishAuthority(env.AUTH_DB, orgId, userId, payload.approvedBy);
+            if (!authority.ok) refusal = authority.reason;
+          }
+
+          await withTenant(scopedContext(orgId, userId), connectionString, (client) =>
+            updateReport(client, runId, orgId, {
+              status: refusal ? "refused" : "published",
+              currentStep: refusal ? "refused" : "published",
+              refusalReason: refusal,
+              error: null,
+              approvedBy: refusal ? null : payload.approvedBy,
+              published: !refusal,
+            }),
+          );
+
+          return refusal ? { runId, status: "refused", reason: refusal } : { runId, status: "published" };
+        },
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        await step.do(
+          "record-report-failure",
+          { retries: { limit: 3, delay: "2 seconds", backoff: "exponential" }, timeout: "1 minute" },
+          async () => {
+            await withTenant(scopedContext(orgId, userId), connectionString, (client) =>
+              updateReport(client, runId, orgId, {
+                status: "failed",
+                currentStep: "failed",
+                error: message.slice(0, 300),
+              }),
+            );
+            return { recorded: true };
+          },
+        );
+      } catch {
+        // If recording the failure also fails, the Workflow itself still marks
+        // the instance as errored so the status tool and cf can report it.
+      }
+      throw error;
     }
-
-    return {
-      kind: "compute",
-      totalOrders,
-      totalRevenue,
-      customerRevenue,
-      productRevenue,
-    };
-  }
-
-  /** Step 3: Save the computed summary to Neon's reports table. */
-  static async save(params: {
-    orgId: string;
-    userId: string;
-    totalOrders: number;
-    totalRevenue: number;
-    customerRevenue: Map<string, number>;
-    productRevenue: Map<string, number>;
-  }): Promise<ReportStep> {
-    const { orgId, userId, totalOrders, totalRevenue, customerRevenue, productRevenue } = params;
-    const reportId = `report-${crypto.randomUUID()}`;
-    const summary = JSON.stringify({
-      totalOrders,
-      totalRevenue,
-      customerRevenue: Array.from(customerRevenue.entries()).map(([cid, rev]) => ({ customer_id: cid, total_spent: rev })),
-      productRevenue: Array.from(productRevenue.entries()).map(([pid, rev]) => ({ product_id: pid, total_spent: rev })),
-    });
-
-    await withTenant(
-      { orgId, userId, role: "member", tier: "shared" } as TenantContext,
-      env.HYPERDRIVE?.connectionString ?? "",
-      async (client) => {
-        return query(client, `
-          insert into reports (org_id, user_id, report_title, summary, generated_at)
-          values ($1, $2, $3, $4, now())
-          on conflict (org_id, user_id) do update set
-            summary = $4,
-            generated_at = now(),
-            status = 'completed'
-        `, [orgId, userId, "Yearly Sales Report", summary]);
-      },
-    );
-
-    return {
-      kind: "save",
-      reportId,
-      summary,
-      finished: true,
-    };
-  }
-
-  /** Step 4: Finalize and return the report status. */
-  static async finalize(params: { reportId: string; status: string }): Promise<ReportStep> {
-    const { reportId, status } = params;
-    return { kind: "finalize", reportId, status };
   }
 }

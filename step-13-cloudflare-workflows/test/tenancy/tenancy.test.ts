@@ -8,7 +8,7 @@ import { mcpHandler } from "../../src/index";
 import { embed } from "../../src/embed";
 import { ensureAuthTables } from "../setup";
 
-const MCP_URL = "https://learn-mcp-step-12.agent-run.workers.dev/mcp";
+const MCP_URL = "https://learn-mcp-step-13.agent-run.workers.dev/mcp";
 
 type ToolResult = {
   content?: Array<{ type: string; text?: string }>;
@@ -72,7 +72,7 @@ async function rpc(who: TenantContext, method: string, params?: unknown): Promis
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        host: "learn-mcp-step-12.agent-run.workers.dev",
+        host: "learn-mcp-step-13.agent-run.workers.dev",
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
