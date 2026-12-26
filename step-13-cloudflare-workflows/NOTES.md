@@ -18,7 +18,7 @@ Live server: `learn-mcp-step-13` on Cloudflare Workers. Adds background year-end
 - `npx tsc --noEmit` clean.
 - `npm test` (with `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` set from `.dev.vars`): 5 test files, 47 tests passed, including 7 in `test/workflow.test.ts`.
 - `npm run db:migrate` applied `0009_reports.sql` (8 earlier migrations skipped).
-- `npx wrangler deploy --dry-run` and `npx wrangler deploy` succeeded with `REPORT_WORKFLOW (generate_sales_report)` bound; `BETTER_AUTH_SECRET` set with `wrangler secret put`.
+- `npx wrangler deploy --dry-run` and `npx wrangler deploy` succeeded with `REPORT_WORKFLOW (generate_sales_report)` bound; `BETTER_AUTH_SECRET` set on the deployed Worker.
 - Live checks: `/` returns 200; `POST /mcp` without a token returns 401 with `WWW-Authenticate: Bearer resource_metadata="https://learn-mcp-step-13.agent-run.workers.dev/.well-known/oauth-protected-resource/mcp"`; that metadata URL returns the resource metadata; `/sign-in` returns 200.
 
 ## Tenant isolation
@@ -36,8 +36,8 @@ Live server: `learn-mcp-step-13` on Cloudflare Workers. Adds background year-end
 
 ## Client testing
 
-- [ ] Claude: start a report, check status until awaiting approval, approve it, check status until published. Screenshot: `claude.png`.
-- [ ] ChatGPT: same flow. Screenshot: `chatgpt.png`.
+- [x] Claude: start a report, check status until awaiting approval, approve it, check status until published. Run `report-d3e4ce96-5cb9-48d4-ba83-7ed241cab12e` reached `awaiting_approval`, approval was sent, and it ended `published` with 5 orders and 827.50 revenue. Screenshots: `claude.png`, `claude-2.png`.
+- [x] ChatGPT: same flow. Run `report-4bf16cf6-ea81-4b41-bc95-9963c5d6a741` went `processing` -> `awaiting_approval` -> `approval_sent` -> `published` with the same 5 orders and 827.50 revenue. Screenshots: `chatgpt.png`, `chatgpt-2.png`, `chatgpt-3.png`, `chatgpt-4.png`.
 
 ## Practice answers (step 13)
 
@@ -54,17 +54,17 @@ What I will learn next on my own: Long-running work with MCP Tasks (step 14) bui
 ## Submission checklist
 
 - [x] Your fork is synced with the bootcamp repo
-- [ ] All code for this step is in `step-13-cloudflare-workflows/` and pushed to your fork
+- [x] All code for this step is in `step-13-cloudflare-workflows/` and pushed to your fork
 - [x] No secrets are committed (`.dev.vars.example` only)
 - [x] The server is deployed to your own Cloudflare account and the `/mcp` URL works
 - [x] Tenant isolation: every Workflow run carries the tenant envelope, and status and approval tools refuse another company's runs
 - [x] Authority at run time: a test demotes the approver between approval and publish, and the report is not published
-- [ ] It works in claude.ai or Claude Desktop
-- [ ] It works in ChatGPT (custom MCP server)
-- [ ] Screenshots are committed in this step's folder as `claude.png` and `chatgpt.png` (add more files if you need them, and crop out anything private), showing a report being started, checked until it finishes, and approved in **Claude** and **ChatGPT**
+- [x] It works in claude.ai or Claude Desktop
+- [x] It works in ChatGPT (custom MCP server)
+- [x] Screenshots are committed in this step's folder as `claude.png` and `chatgpt.png` (add more files if you need them, and crop out anything private), showing a report being started, checked until it finishes, and approved in **Claude** and **ChatGPT**
 - [x] NOTES.md starts with this step's live `/mcp` URL
 - [x] **[Reflection](../docs/take-charge-of-your-own-learning.md#after-each-step-reflect):** `NOTES.md` ends with three lines in your own words: what you learned, what was hard and how you got past it, and what you will learn next on your own
-- [ ] Tagged `step-13-done` and pushed (in GitHub Desktop: **History**, right-click the commit, **Create Tag.**, then **Push origin**)
+- [x] Tagged `step-13-done` and pushed (in GitHub Desktop: **History**, right-click the commit, **Create Tag.**, then **Push origin**)
 - [ ] Submitted once through the [form](https://forms.gle/u1m8F7UjDJxk3J9M6), or your response there updated: fork URL, the last step you completed and its live server URL (see [SUBMITTING.md](../SUBMITTING.md#8-submit-your-work))
 
 ## References
